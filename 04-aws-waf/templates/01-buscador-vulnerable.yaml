@@ -1,0 +1,234 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >-
+  My IT Mentors - Laboratorio de AWS WAF sobre una VPC existente.
+  Balanceador publico (solo para tu IP) y una EC2 privada con un buscador
+  vulnerable A PROPOSITO. Todos los datos son inventados. Borrar al terminar.
+
+# ============================================================
+# PARAMETERS: la red ya existe, aqui solo la elegimos
+# ============================================================
+Parameters:
+  VpcId:
+    Type: AWS::EC2::VPC::Id
+    Description: VPC existente (en los videos, skynet).
+  SubnetPublicaA:
+    Type: AWS::EC2::Subnet::Id
+    Description: Primera subnet publica, para el balanceador.
+  SubnetPublicaB:
+    Type: AWS::EC2::Subnet::Id
+    Description: Segunda subnet publica, en otra zona de disponibilidad.
+  SubnetPrivadaA:
+    Type: AWS::EC2::Subnet::Id
+    Description: Subnet privada donde vive el servidor.
+  IpPermitida:
+    Type: String
+    Description: Tu IP publica terminada en /32. Solo tu podras abrir la pagina.
+    AllowedPattern: '^([0-9]{1,3}\.){3}[0-9]{1,3}/32$'
+    ConstraintDescription: Debe terminar en /32. Ejemplo 203.0.113.10/32
+  LatestAmiId:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64
+    Description: Amazon Linux 2023 mas reciente. No la cambies.
+
+# Solo ordena el formulario de la consola
+Metadata:
+  AWS::CloudFormation::Interface:
+    ParameterGroups:
+      - Label:
+          default: La red que ya tenemos
+        Parameters:
+          - VpcId
+          - SubnetPublicaA
+          - SubnetPublicaB
+          - SubnetPrivadaA
+      - Label:
+          default: Quien puede entrar
+        Parameters:
+          - IpPermitida
+      - Label:
+          default: Sistema operativo
+        Parameters:
+          - LatestAmiId
+
+Resources:
+  # ----------------------------------------------------------
+  # SECURITY GROUPS: miran POR DONDE entras, no QUE TRAES
+  # ----------------------------------------------------------
+  SecurityGroupALB:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: HTTP al balanceador solo desde tu IP
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        - Description: HTTP solo desde la IP del estudiante
+          IpProtocol: tcp
+          FromPort: 80
+          ToPort: 80
+          CidrIp: !Ref IpPermitida
+      Tags:
+        - Key: Name
+          Value: !Sub '${AWS::StackName}-sg-alb'
+
+  SecurityGroupServidor:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: HTTP al servidor solo desde el balanceador
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        - Description: HTTP solo desde el balanceador
+          IpProtocol: tcp
+          FromPort: 80
+          ToPort: 80
+          SourceSecurityGroupId: !Ref SecurityGroupALB
+      Tags:
+        - Key: Name
+          Value: !Sub '${AWS::StackName}-sg-servidor'
+
+  # ----------------------------------------------------------
+  # SERVIDOR PRIVADO: sin IP publica y sin llaves
+  # ----------------------------------------------------------
+  Servidor:
+    Type: AWS::EC2::Instance
+    Properties:
+      ImageId: !Ref LatestAmiId
+      InstanceType: t3.micro
+      SubnetId: !Ref SubnetPrivadaA
+      SecurityGroupIds:
+        - !Ref SecurityGroupServidor
+      MetadataOptions:
+        HttpTokens: required
+      Tags:
+        - Key: Name
+          Value: !Sub '${AWS::StackName}-servidor'
+      UserData:
+        Fn::Base64: |
+          #!/bin/bash
+          cat > /opt/buscador.py <<'EOF'
+          import html
+          import sqlite3
+          from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+          from urllib.parse import parse_qs, urlparse
+
+          # Datos inventados. Ninguna persona ni tarjeta es real.
+          CLIENTES = [
+              ("Sarah", "Los Angeles", "FICTICIA-0001"),
+              ("Kyle", "Guatemala", "FICTICIA-0002"),
+              ("Miles", "Ciudad de Mexico", "FICTICIA-0003"),
+              ("Marcus", "Bogota", "FICTICIA-0004"),
+              ("Grace", "Madrid", "FICTICIA-0005"),
+              ("Danny", "Lima", "FICTICIA-0006"),
+          ]
+
+          PAGINA = """<!DOCTYPE html><html lang="es"><meta charset="utf-8">
+          <title>Skynet - Clientes</title><style>
+          body{background:#fff;color:#16191F;font:22px sans-serif;max-width:900px;margin:50px auto}
+          h1{color:#232F3E;border-left:10px solid #FF9900;padding-left:16px}b{color:#D13212}input,button{font-size:24px;padding:12px}input{width:60%}
+          td{padding:12px 30px 12px 0;border-bottom:1px solid #D5DBDB}code{background:#F2F3F3;color:#0B5394;padding:4px 8px}
+          </style><h1>Skynet &middot; Buscador de clientes</h1>
+          <form><input name="nombre" placeholder="Nombre del cliente" autofocus autocomplete="off">
+          <button>Buscar</button></form>"""
+
+          def buscar(nombre):
+              db = sqlite3.connect(":memory:")
+              db.execute("CREATE TABLE clientes (nombre, ciudad, tarjeta)")
+              db.executemany("INSERT INTO clientes VALUES (?,?,?)", CLIENTES)
+              # ERROR 1: pegar lo que escribe el usuario dentro del SQL
+              sql = "SELECT * FROM clientes WHERE nombre = '" + nombre + "'"
+              # LO CORRECTO:
+              # db.execute("SELECT * FROM clientes WHERE nombre = ?", (nombre,))
+              try:
+                  return sql, db.execute(sql).fetchall()
+              except sqlite3.Error:
+                  return sql, []
+              finally:
+                  db.close()
+
+          class Buscador(BaseHTTPRequestHandler):
+              def do_GET(self):
+                  url = urlparse(self.path)
+                  nombre = parse_qs(url.query).get("nombre", [""])[0]
+                  cuerpo = "ok" if url.path == "/salud" else PAGINA
+                  if nombre:
+                      sql, filas = buscar(nombre)
+                      cuerpo += "<p><code>" + html.escape(sql) + "</code></p>"
+                      cuerpo += "<p>Clientes encontrados: <b>" + str(len(filas)) + "</b></p><table>"
+                      for fila in filas:
+                          cuerpo += "<tr>" + "".join("<td>" + c + "</td>" for c in fila) + "</tr>"
+                      # ERROR 2: devolver el texto del usuario sin limpiarlo
+                      # LO CORRECTO: html.escape(nombre)
+                      cuerpo += "</table><p>Buscaste: " + nombre + "</p>"
+                  datos = cuerpo.encode()
+                  self.send_response(200)
+                  self.send_header("Content-Type", "text/html; charset=utf-8")
+                  self.send_header("Cache-Control", "no-store")
+                  self.send_header("Content-Length", str(len(datos)))
+                  self.end_headers()
+                  self.wfile.write(datos)
+
+          ThreadingHTTPServer(("", 80), Buscador).serve_forever()
+          EOF
+
+          cat > /etc/systemd/system/buscador.service <<'EOF'
+          [Unit]
+          Description=Buscador vulnerable - My IT Mentors
+          After=network-online.target
+          [Service]
+          ExecStart=/usr/bin/python3 /opt/buscador.py
+          User=nobody
+          AmbientCapabilities=CAP_NET_BIND_SERVICE
+          Restart=always
+          [Install]
+          WantedBy=multi-user.target
+          EOF
+          systemctl daemon-reload
+          systemctl enable --now buscador
+
+  # ----------------------------------------------------------
+  # BALANCEADOR: la puerta de entrada, aqui conectaremos WAF
+  # ----------------------------------------------------------
+  Balanceador:
+    Type: AWS::ElasticLoadBalancingV2::LoadBalancer
+    Properties:
+      Name: !Sub '${AWS::StackName}-alb'
+      Scheme: internet-facing
+      Type: application
+      Subnets:
+        - !Ref SubnetPublicaA
+        - !Ref SubnetPublicaB
+      SecurityGroups:
+        - !Ref SecurityGroupALB
+
+  GrupoDestino:
+    Type: AWS::ElasticLoadBalancingV2::TargetGroup
+    Properties:
+      Name: !Sub '${AWS::StackName}-tg'
+      VpcId: !Ref VpcId
+      Protocol: HTTP
+      Port: 80
+      HealthCheckPath: /salud
+      HealthCheckIntervalSeconds: 10
+      HealthCheckTimeoutSeconds: 5
+      HealthyThresholdCount: 2
+      TargetGroupAttributes:
+        - Key: deregistration_delay.timeout_seconds
+          Value: '5'
+      Targets:
+        - Id: !Ref Servidor
+
+  Puerta80:
+    Type: AWS::ElasticLoadBalancingV2::Listener
+    Properties:
+      LoadBalancerArn: !Ref Balanceador
+      Port: 80
+      Protocol: HTTP
+      DefaultActions:
+        - Type: forward
+          TargetGroupArn: !Ref GrupoDestino
+
+Outputs:
+  URLDelBuscador:
+    Description: Abre esta direccion en tu navegador
+    Value: !Sub 'http://${Balanceador.DNSName}'
+  ArnDelBalanceador:
+    Description: Solo para el plan B (02-waf-plan-b.yaml)
+    Value: !Ref Balanceador

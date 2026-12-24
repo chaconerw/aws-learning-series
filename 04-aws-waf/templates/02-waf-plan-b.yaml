@@ -1,0 +1,42 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  My IT Mentors - Plan B del laboratorio de AWS WAF. Crea la Web ACL con las
+  reglas administradas de SQL y la conecta al balanceador, sin usar la consola.
+
+Parameters:
+  ArnDelBalanceador:
+    Type: String
+    Description: Copialo de Outputs del stack skynet-waf
+    AllowedPattern: "^arn:.+:elasticloadbalancing:.+:loadbalancer/app/.+$"
+
+Resources:
+  GuardianWeb:
+    Type: AWS::WAFv2::WebACL
+    Properties:
+      Name: !Sub "${AWS::StackName}-guardian"
+      Scope: REGIONAL
+      DefaultAction:
+        Allow: {}
+      VisibilityConfig:
+        CloudWatchMetricsEnabled: true
+        SampledRequestsEnabled: true
+        MetricName: guardian-web
+      Rules:
+        - Name: bloquear-inyeccion-sql
+          Priority: 0
+          OverrideAction:
+            None: {}
+          Statement:
+            ManagedRuleGroupStatement:
+              VendorName: AWS
+              Name: AWSManagedRulesSQLiRuleSet
+          VisibilityConfig:
+            CloudWatchMetricsEnabled: true
+            SampledRequestsEnabled: true
+            MetricName: bloquear-inyeccion-sql
+
+  Conexion:
+    Type: AWS::WAFv2::WebACLAssociation
+    Properties:
+      ResourceArn: !Ref ArnDelBalanceador
+      WebACLArn: !GetAtt GuardianWeb.Arn
