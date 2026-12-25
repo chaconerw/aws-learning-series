@@ -1,0 +1,45 @@
+# La misma orden, sin los dos detalles propios de AWS (tipo de servidor y notas del balanceador)
+# LA ORDEN DE CARGA: que quiero y cuantas copias
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: juego
+spec:
+  replicas: 3                  # siempre tres copias
+  selector:
+    matchLabels:
+      app: juego
+  template:
+    metadata:
+      labels:
+        app: juego             # la etiqueta que llevan los pods
+    spec:
+      containers:
+        - name: juego
+          image: public.ecr.aws/docker/library/nginx:1.29-alpine   # el molde de la caja
+          ports:
+            - containerPort: 80
+          resources:
+            requests:
+              cpu: 100m        # una decima parte de un procesador
+              memory: 64Mi
+          volumeMounts:        # aqui se le pega la tarjeta del juego
+            - { name: juego, mountPath: /juego }
+            - { name: juego, mountPath: /etc/nginx/conf.d }
+      volumes:
+        - name: juego
+          configMap:
+            name: juego
+---
+# EL PUERTO: una sola direccion, aunque los pods cambien
+apiVersion: v1
+kind: Service
+metadata:
+  name: puerto
+spec:
+  type: LoadBalancer
+  selector:
+    app: juego                 # busca los pods con esta etiqueta
+  ports:
+    - port: 80
+      targetPort: 80
