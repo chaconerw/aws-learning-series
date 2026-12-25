@@ -1,0 +1,57 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: My IT Mentors - Plan B del video de EKS. Crea el cluster con Auto Mode sobre el stack base. COBRA POR HORA desde que existe.
+Parameters:
+  StackBase:
+    Type: String
+    Default: eks-odyssey-base
+    Description: Nombre del stack creado con 1-base-red-y-roles.yaml
+  NombreDelCluster:
+    Type: String
+    Default: flota-skynet
+    AllowedPattern: '^[0-9A-Za-z][A-Za-z0-9-]{0,99}$'
+  VersionDeKubernetes:
+    Type: String
+    Default: '1.37'
+    AllowedPattern: '^1\.\d\d$'
+    Description: Usa una version en soporte estandar. En soporte extendido la hora cuesta seis veces mas
+Resources:
+  Cluster:
+    Type: AWS::EKS::Cluster
+    Properties:
+      Name: !Ref NombreDelCluster
+      Version: !Ref VersionDeKubernetes
+      RoleArn:
+        Fn::ImportValue: !Sub ${StackBase}-RolDelCluster
+      ResourcesVpcConfig:
+        SubnetIds: !Split
+          - ','
+          - Fn::ImportValue: !Sub ${StackBase}-Subnets
+        EndpointPublicAccess: true
+        EndpointPrivateAccess: true
+      # Quien despliega este stack queda como administrador del cluster
+      AccessConfig:
+        AuthenticationMode: API
+        BootstrapClusterCreatorAdminPermissions: true
+      # Auto Mode: computo, balanceador y disco se activan juntos
+      BootstrapSelfManagedAddons: false
+      ComputeConfig:
+        Enabled: true
+        NodePools:
+          - general-purpose
+          - system
+        NodeRoleArn:
+          Fn::ImportValue: !Sub ${StackBase}-RolDelNodo
+      KubernetesNetworkConfig:
+        ElasticLoadBalancing:
+          Enabled: true
+      StorageConfig:
+        BlockStorage:
+          Enabled: true
+      # Al terminar el soporte estandar se actualiza; no pasa a la tarifa extendida
+      UpgradePolicy:
+        SupportType: STANDARD
+      DeletionProtection: false
+Outputs:
+  Conectar:
+    Description: Pega este comando en CloudShell
+    Value: !Sub aws eks update-kubeconfig --region ${AWS::Region} --name ${Cluster}

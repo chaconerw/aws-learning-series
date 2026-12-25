@@ -1,0 +1,47 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: My IT Mentors - S3 Glacier - Plan B. Bucket privado con la regla de ciclo de vida del video (30, 90 y 180 dias)
+Parameters:
+  Prefijo:
+    Type: String
+    Default: logs/
+    Description: La regla solo aplica a los archivos dentro de esta carpeta
+Resources:
+  Boveda:
+    Type: AWS::S3::Bucket
+    # Para borrar el stack el bucket debe estar vacio: vacialo antes desde la consola
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      LifecycleConfiguration:
+        Rules:
+          - Id: congelar-registros
+            Status: Enabled
+            Prefix: !Ref Prefijo
+            Transitions:
+              - StorageClass: STANDARD_IA
+                TransitionInDays: 30
+              - StorageClass: GLACIER
+                TransitionInDays: 90
+              - StorageClass: DEEP_ARCHIVE
+                TransitionInDays: 180
+            ExpirationInDays: 365
+          # El reto del video: borrar las subidas incompletas a los 7 dias
+          - Id: borrar-subidas-incompletas
+            Status: Enabled
+            AbortIncompleteMultipartUpload:
+              DaysAfterInitiation: 7
+Outputs:
+  NombreDelBucket:
+    Value: !Ref Boveda

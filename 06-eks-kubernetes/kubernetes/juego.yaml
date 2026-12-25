@@ -1,0 +1,27 @@
+# EL JUEGO: una pagina web, guardada en Kubernetes como un ConfigMap (la tarjeta que se pega a la caja)
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: juego
+data:
+  servidor.conf: |
+    server {
+      listen 80;
+      keepalive_timeout 0;                # cada recarga puede tocarle a otro pod
+      root /juego;
+      location = /quien { default_type text/plain; add_header Cache-Control no-store; return 200 $hostname; }
+    }
+  index.html: |
+    <!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Flota Skynet</title>
+    <style>*{box-sizing:border-box}body{margin:0;min-height:100vh;font-family:"Segoe UI",Arial,sans-serif;background:#0b2a3c;color:#f6ebd6;display:grid;place-items:center;padding:20px}main{width:min(92vw,460px)}header{display:flex;justify-content:space-between;align-items:end;margin-bottom:14px}h1{font-size:34px;margin:0;line-height:1}h1 small{display:block;font-size:15px;font-weight:400;margin-top:8px;color:#a9c7d6}#p{background:#f6ebd6;color:#0b2a3c;border-radius:8px;padding:8px 16px;font-weight:700;font-size:24px;text-align:center}#p small{display:block;font-size:12px;font-weight:400}#t{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;background:#123f57;padding:10px;border-radius:12px;touch-action:none}#t div{aspect-ratio:1;border-radius:7px;display:grid;place-items:center;font-weight:800;font-size:32px;background:#0e3449}#t .c{color:#fff;box-shadow:inset 0 0 0 3px rgba(0,0,0,.18);background-image:repeating-linear-gradient(90deg,rgba(0,0,0,.13) 0 5px,transparent 5px 13px)}#t .n{animation:a .18s}@keyframes a{from{transform:scale(.6)}}footer{margin-top:16px;background:#ff6a1f;color:#1c0d03;border-radius:10px;padding:12px 16px;font-size:16px}footer b{display:block;font:700 19px Consolas,monospace;word-break:break-all}button{border:0;border-radius:8px;padding:10px 16px;font:inherit;font-weight:700;background:#2fbfae;color:#04211d;cursor:pointer;margin-top:12px}</style>
+    <main><header><h1>Flota Skynet<small>Une contenedores iguales con las flechas</small></h1><div id="p"></div></header><div id="t"></div><footer>Te atendió este pod:<b id="q">...</b></footer><button onclick="nuevo()">Juego nuevo</button></main>
+    <script>
+    var T,S,N,C={2:"#1fa6a0",4:"#2b7fa3",8:"#3f6fb5",16:"#e2872b",32:"#f26a21",64:"#d94a2b",128:"#b83232",256:"#8f2f55",512:"#6c3a86",1024:"#4b4a9c",2048:"#c79a1e"};
+    function pon(){var L=[];T.forEach(function(v,i){if(!v)L.push(i)});if(L.length){N=L[Math.floor(Math.random()*L.length)];T[N]=Math.random()<.9?2:4}}
+    function ver(){document.getElementById("t").innerHTML=T.map(function(v,i){return v?'<div class="c'+(i===N?" n":"")+'" style="background-color:'+(C[v]||"#222")+'">'+v+"</div>":"<div></div>"}).join("");document.getElementById("p").innerHTML="<small>PUNTOS</small>"+S}
+    function nuevo(){T=Array(16).fill(0);S=0;pon();pon();ver()}
+    function mueve(d){var A=T.join();for(var i=0;i<4;i++){var I=[0,1,2,3].map(function(j){return d=="I"?i*4+j:d=="D"?i*4+3-j:d=="A"?j*4+i:(3-j)*4+i}),L=I.map(function(x){return T[x]}).filter(Boolean),R=[];for(var j=0;j<L.length;j++){if(L[j]===L[j+1]){R.push(L[j]*2);S+=L[j]*2;j++}else R.push(L[j])}I.forEach(function(x,j){T[x]=R[j]||0})}if(A!==T.join()){pon();ver()}}
+    addEventListener("keydown",function(e){var d={ArrowLeft:"I",ArrowRight:"D",ArrowUp:"A",ArrowDown:"B"}[e.key];if(d){e.preventDefault();mueve(d)}});
+    var X,Y,E=document.getElementById("t");E.onpointerdown=function(e){X=e.clientX;Y=e.clientY};E.onpointerup=function(e){var a=e.clientX-X,b=e.clientY-Y;if(Math.max(Math.abs(a),Math.abs(b))>24)mueve(Math.abs(a)>Math.abs(b)?(a>0?"D":"I"):(b>0?"B":"A"))};
+    nuevo();fetch("/quien",{cache:"no-store"}).then(function(r){return r.text()}).then(function(x){document.getElementById("q").textContent=x})
+    </script></html>
